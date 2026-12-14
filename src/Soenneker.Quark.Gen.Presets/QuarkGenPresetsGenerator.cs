@@ -37,21 +37,29 @@ public sealed class QuarkGenPresetsGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(candidates.Collect(), static (ctx, collectedCandidates) =>
         {
-            IEnumerable<PresetCandidate> orderedCandidates = collectedCandidates.Distinct()
-                                                                                     .OrderBy(static preset => preset.MemberName, StringComparer.Ordinal);
             var memberNames = new HashSet<string>(StringComparer.Ordinal) { "ContainerWrapper" };
-            var presets = ImmutableArray.CreateBuilder<PresetCandidate>();
-
-            foreach (PresetCandidate preset in orderedCandidates)
+            var presets = ImmutableArray.CreateBuilder<PresetCandidate>(collectedCandidates.Length);
+            HashSet<PresetCandidate>? duplicates = null;
+            List<string>? collisions = null;
+            foreach (PresetCandidate preset in collectedCandidates)
             {
-                if (!memberNames.Add(preset.MemberName))
+                if (memberNames.Add(preset.MemberName))
                 {
-                    ctx.ReportDiagnostic(Diagnostic.Create(_duplicateMemberName, Location.None, preset.MemberName));
+                    presets.Add(preset);
                     continue;
                 }
 
-                presets.Add(preset);
+                duplicates ??= new HashSet<PresetCandidate>(presets);
+                if (duplicates.Add(preset)) (collisions ??= new List<string>()).Add(preset.MemberName);
             }
+
+            if (collisions is not null)
+            {
+                collisions.Sort(StringComparer.Ordinal);
+                foreach (string name in collisions)
+                    ctx.ReportDiagnostic(Diagnostic.Create(_duplicateMemberName, Location.None, name));
+            }
+            presets.Sort(static (a, b) => string.CompareOrdinal(a.MemberName, b.MemberName));
 
             ctx.AddSource("QuarkPresets.Registry.g.cs", GenerateRegistrySource(presets));
         });
